@@ -116,6 +116,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .topbar { position: sticky; z-index: 5; top: 0; display: flex; height: 66px; align-items: center; justify-content: flex-end; gap: 14px; border-bottom: 1px solid var(--line); padding: 0 34px; background: rgb(255 255 255 / 94%); backdrop-filter: blur(12px); }
 .mobile-brand { display: none; margin-right: auto; color: var(--ink); font-size: 16px; font-weight: 700; }
 .topbar-status { display: flex; align-items: center; gap: 14px; }
+.storefront-switch { min-height: 36px; border: 1px solid var(--line-strong); border-radius: 7px; padding: 0 12px; background: var(--surface); color: var(--ink-soft); font-size: 12px; font-weight: 650; cursor: pointer; }
+.storefront-switch:hover { border-color: #67a59d; color: var(--accent-deep); }
 .status-label { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
 .status-online { color: var(--success); }
 .status-offline { color: #86554f; }
@@ -266,6 +268,7 @@ tbody tr:hover { background: #fbfcfc; }
   .topbar-status { gap: 8px; }
   .status-label { gap: 6px; font-size: 11px; }
   .environment-badge { padding: 3px 7px; font-size: 10px; }
+  .storefront-switch { min-height: 34px; padding: 0 8px; font-size: 11px; }
   .main-content { padding: 23px 14px calc(84px + env(safe-area-inset-bottom)); }
   .dashboard-intro { gap: 16px; }
   .page-description { font-size: 13px; }

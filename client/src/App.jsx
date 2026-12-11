@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import AppShell from './AppShell.jsx'
 import EntityPage from './EntityPage.jsx'
+import Storefront from './Storefront.jsx'
 import { api } from './api.js'
 
 function formatPrice(value) {
@@ -230,6 +231,7 @@ const navItems = [
 
 export default function App() {
   const [section, setSection] = useState('home')
+  const [mode, setMode] = useState(() => new URLSearchParams(window.location.search).get('view') === 'management' ? 'management' : 'storefront')
   const [overview, setOverview] = useState({ items: [], providers: [], deliveries: [], prices: [] })
   const [health, setHealth] = useState('loading')
   const [overviewError, setOverviewError] = useState('')
@@ -237,6 +239,24 @@ export default function App() {
   const isTest = import.meta.env.MODE === 'test'
 
   useEffect(() => {
+    function syncMode() {
+      setMode(new URLSearchParams(window.location.search).get('view') === 'management' ? 'management' : 'storefront')
+    }
+    window.addEventListener('popstate', syncMode)
+    return () => window.removeEventListener('popstate', syncMode)
+  }, [])
+
+  function navigateMode(nextMode) {
+    const params = new URLSearchParams(window.location.search)
+    if (nextMode === 'management') params.set('view', 'management')
+    else params.delete('view')
+    const search = params.toString()
+    window.history.pushState({}, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`)
+    setMode(nextMode)
+  }
+
+  useEffect(() => {
+    if (mode !== 'management') return undefined
     const controller = new AbortController()
     async function loadOverview() {
       setOverviewError('')
@@ -261,7 +281,7 @@ export default function App() {
     }
     loadOverview()
     return () => controller.abort()
-  }, [revision])
+  }, [revision, mode])
 
   const lookups = {
     items: overview.items,
@@ -269,10 +289,15 @@ export default function App() {
     deliveries: overview.deliveries,
   }
 
+  if (mode === 'storefront') {
+    return <Storefront onOpenManagement={() => navigateMode('management')} isTest={isTest} />
+  }
+
   return (
     <AppShell
       section={section}
       onNavigate={setSection}
+      onOpenStorefront={() => navigateMode('storefront')}
       serverOnline={health === 'online'}
       isTest={isTest}
     >
