@@ -7,7 +7,7 @@ const createPriceHistoryRouter = require('./routes/price-history');
 const { HttpError } = require('./lib/validation');
 const { asyncRoute, handleError, sendError } = require('./lib/http');
 
-function createApp({ pool, clientOrigin = 'http://localhost:3000' }) {
+function createApp({ pool, clientOrigin = 'http://localhost:3001' }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(cors({

@@ -54,17 +54,22 @@ test('health reports whether the database can be reached without exposing connec
   });
 });
 
-test('CORS allows only the configured local client origin', async () => {
+test('CORS allows only the local client origin on port 3001', async () => {
   await withServer(emptyPool(), async (baseUrl) => {
     const allowed = await fetch(`${baseUrl}/api/health`, {
-      headers: { Origin: 'http://localhost:3000' }
+      headers: { Origin: 'http://localhost:3001' }
     });
-    assert.equal(allowed.headers.get('access-control-allow-origin'), 'http://localhost:3000');
+    assert.equal(allowed.headers.get('access-control-allow-origin'), 'http://localhost:3001');
 
     const denied = await fetch(`${baseUrl}/api/health`, {
       headers: { Origin: 'https://example.com' }
     });
     assert.equal(denied.headers.get('access-control-allow-origin'), null);
+
+    const oldPort = await fetch(`${baseUrl}/api/health`, {
+      headers: { Origin: 'http://localhost:3000' }
+    });
+    assert.equal(oldPort.headers.get('access-control-allow-origin'), null);
   });
 });
 

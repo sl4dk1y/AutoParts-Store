@@ -1,5 +1,6 @@
 const { createApp } = require('./app');
 const { createPool } = require('./db');
+const { assertTestDatabase } = require('./lib/runtime');
 
 async function start() {
   const port = Number(process.env.PORT || 4000);
@@ -7,18 +8,17 @@ async function start() {
     throw new Error('Параметр PORT должен быть целым числом от 1 до 65535.');
   }
 
+  assertTestDatabase(process.env);
   const pool = createPool();
   try {
-    await pool.query('SELECT 1');
-    if (process.env.INTEGRATION_TEST === '1') {
-      const [[row]] = await pool.query('SELECT DATABASE() AS selectedDatabase');
-      if (row.selectedDatabase !== 'details_store_test') {
-        throw new Error('Для интеграционного теста выбрана не details_store_test.');
-      }
-    }
-    console.log('Подключение к MySQL установлено.');
+    const [[row]] = await pool.query('SELECT DATABASE() AS selectedDatabase');
+    assertTestDatabase(process.env, row.selectedDatabase);
+    console.log(process.env.APP_MODE === 'test'
+      ? 'Подключение проверено: details_store_test.'
+      : 'Подключение к MySQL установлено.');
   } catch (error) {
-    console.error('Не удалось подключиться к MySQL:', error.code || 'ошибка подключения');
+    const safeTestError = /^(Тестовый сервер|MySQL выбрал другую базу)/.test(error.message || '');
+    console.error('Не удалось подключиться к MySQL:', safeTestError ? error.message : (error.code || 'ошибка подключения'));
     await pool.end();
     process.exitCode = 1;
     return;
@@ -43,7 +43,7 @@ async function start() {
 
 start().catch((error) => {
   const message = error.message || '';
-  const safeConfigurationError = /^(Не заполнены параметры подключения:|Для приложения используйте отдельную учётную запись MySQL|Параметр (?:DB_PORT|PORT) должен быть)/.test(message);
+  const safeConfigurationError = /^(Не заполнены параметры подключения:|Для приложения используйте отдельную учётную запись MySQL|Параметр (?:DB_PORT|PORT) должен быть|Тестовый сервер|MySQL выбрал другую базу)/.test(message);
   console.error('Не удалось запустить сервер:', safeConfigurationError ? message : (error.code || error.name || 'ошибка конфигурации'));
   process.exitCode = 1;
 });
