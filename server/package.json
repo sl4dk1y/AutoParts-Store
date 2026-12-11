@@ -1,0 +1,19 @@
+{
+  "name": "autoparts-store-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Локальный REST API магазина автозапчастей",
+  "main": "index.js",
+  "scripts": {
+    "start": "node --env-file=.env index.js",
+    "start:test": "env -u DB_HOST -u DB_PORT -u DB_USER -u DB_PASSWORD PORT=4001 DB_NAME=details_store_test INTEGRATION_TEST=1 node --env-file=.env index.js",
+    "dev": "node --watch --env-file=.env index.js",
+    "test": "node --test test/app.test.js test/db.test.js test/validation.test.js",
+    "test:integration": "env -u DB_HOST -u DB_PORT -u DB_USER -u DB_PASSWORD DB_NAME=details_store_test node --env-file=.env --test test/integration.test.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "mysql2": "^3.26.6"
+  }
+}

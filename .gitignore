@@ -1,5 +1,6 @@
 coursework-database.zip
 *.zip
+.backupignore
 
 # Node.js dependencies
 node_modules/
