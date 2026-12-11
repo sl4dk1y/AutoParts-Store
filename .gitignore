@@ -62,3 +62,18 @@ temp/
 
 # Microsoft Office temporary files
 ~$*
+
+# Credentials and private keys
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+.npmrc
+credentials.json
+secrets.json
+secrets/
+
+# Local agent instructions
+AGENTS.md
