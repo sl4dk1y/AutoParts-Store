@@ -60,6 +60,14 @@ function requiredString(value, fieldName, maxLength) {
   return normalized;
 }
 
+function optionalString(value, fieldName, maxLength) {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string' || [...value.trim()].length > maxLength) {
+    invalid(`Поле ${fieldName} должно быть строкой не длиннее ${maxLength} символов.`);
+  }
+  return value.trim();
+}
+
 function calendarDate(value, fieldName) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     invalid(`Поле ${fieldName} должно иметь формат YYYY-MM-DD.`);
@@ -98,11 +106,46 @@ function validateProvider(value) {
 }
 
 function validateItem(value) {
-  const fields = ['i_name_ID', 'i_number'];
+  const fields = ['i_name_ID', 'i_number', 'manufacturer', 'category', 'description', 'compatible_car_ids'];
   ensureObject(value, fields);
+  const compatibleCarIds = value.compatible_car_ids === undefined
+    ? []
+    : value.compatible_car_ids;
+  if (!Array.isArray(compatibleCarIds) || compatibleCarIds.length > 100) {
+    invalid('Поле compatible_car_ids должно содержать не более 100 идентификаторов автомобилей.');
+  }
+  const parsedCarIds = compatibleCarIds.map((id) => parsePositiveInteger(id, 'compatible_car_ids'));
+  if (new Set(parsedCarIds).size !== parsedCarIds.length) {
+    invalid('Список compatible_car_ids содержит повторяющиеся идентификаторы.');
+  }
   return {
     i_name_ID: requiredString(value.i_name_ID, 'i_name_ID', 255),
-    i_number: requiredString(value.i_number, 'i_number', 100)
+    i_number: requiredString(value.i_number, 'i_number', 100),
+    manufacturer: optionalString(value.manufacturer, 'manufacturer', 100),
+    category: optionalString(value.category, 'category', 100),
+    description: optionalString(value.description, 'description', 2000),
+    compatible_car_ids: parsedCarIds
+  };
+}
+
+function validateCar(value) {
+  ensureObject(value, ['brand', 'model', 'year_from', 'year_to']);
+  const parseYear = (year, fieldName) => {
+    if (year === null || year === undefined || year === '') return null;
+    const parsed = parsePositiveInteger(year, fieldName);
+    if (parsed < 1886 || parsed > 9999) invalid(`Поле ${fieldName} должно быть годом от 1886 до 9999.`);
+    return parsed;
+  };
+  const yearFrom = parseYear(value.year_from, 'year_from');
+  const yearTo = parseYear(value.year_to, 'year_to');
+  if (yearFrom !== null && yearTo !== null && yearFrom > yearTo) {
+    invalid('Поле year_to не может быть меньше year_from.');
+  }
+  return {
+    brand: requiredString(value.brand, 'brand', 100),
+    model: requiredString(value.model, 'model', 100),
+    year_from: yearFrom,
+    year_to: yearTo
   };
 }
 
@@ -124,7 +167,18 @@ function validatePriceHistory(value) {
   return {
     ph_item_ID: parsePositiveInteger(value.ph_item_ID, 'ph_item_ID'),
     ph_date: calendarDate(value.ph_date, 'ph_date'),
-    ph_old_price: decimalString(value.ph_old_price, 'ph_old_price'),
+    ph_old_price: value.ph_old_price === null || value.ph_old_price === ''
+      ? null
+      : decimalString(value.ph_old_price, 'ph_old_price'),
+    ph_new_price: decimalString(value.ph_new_price, 'ph_new_price')
+  };
+}
+
+function validatePriceChange(value) {
+  ensureObject(value, ['ph_item_ID', 'ph_date', 'ph_new_price']);
+  return {
+    ph_item_ID: parsePositiveInteger(value.ph_item_ID, 'ph_item_ID'),
+    ph_date: calendarDate(value.ph_date, 'ph_date'),
     ph_new_price: decimalString(value.ph_new_price, 'ph_new_price')
   };
 }
@@ -161,6 +215,8 @@ module.exports = {
   validateItem,
   validateDelivery,
   validatePriceHistory,
+  validatePriceChange,
+  validateCar,
   parseSearchQuery,
   parseCascadeConfirmation
 };
