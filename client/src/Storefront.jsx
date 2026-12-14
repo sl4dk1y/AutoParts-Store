@@ -28,27 +28,10 @@ function formatPositionCount(value) {
   return `${new Intl.NumberFormat('ru-RU').format(value)} ${word}`
 }
 
-function PartMark() {
-  return (
-    <svg className="store-part-mark" viewBox="0 0 160 160" fill="none" aria-hidden="true">
-      <path d="M80 9 141 44v72l-61 35-61-35V44L80 9Z" />
-      <path d="M80 33 120 56v48l-40 23-40-23V56l40-23Z" />
-      <path d="M80 55 99 66v22l-19 11-19-11V66l19-11Z" />
-      <path d="M20 44 80 80l60-36M20 116l60-36 60 36M80 80v71" />
-      <circle cx="80" cy="80" r="5" />
-    </svg>
-  )
-}
-
 function ProductCard({ item, query, onSelect }) {
   const href = buildStorefrontLocation({ pathname: '', search: '', hash: '' }, query, item.i_item_ID)
   return (
     <article className="store-product">
-      <div className="store-product-meta">
-        <span>Автозапчасть</span>
-        <span>№ {item.i_item_ID}</span>
-      </div>
-      <div className="store-product-symbol" aria-hidden="true"><PartMark /></div>
       <div className="store-product-copy">
         <h3>{item.i_name_ID}</h3>
         <p>Артикул <code>{item.i_number}</code></p>
@@ -62,7 +45,7 @@ function ProductCard({ item, query, onSelect }) {
           onSelect(item.i_item_ID)
         }}
       >
-        Подробнее <span aria-hidden="true">↗</span>
+        Подробнее <span aria-hidden="true">→</span>
       </a>
     </article>
   )
@@ -179,53 +162,39 @@ export default function Storefront({ onOpenManagement, isTest = false }) {
   return (
     <div className="storefront">
       <a className="skip-link" href="#main-content">К основному содержимому</a>
-      <header className="store-header">
-        <a className="store-brand" href="/" aria-label="Детали, главная страница">
-          <span className="store-brand-mark" aria-hidden="true">Д</span>
-          <span><strong>Детали</strong><small>магазин автозапчастей</small></span>
-        </a>
-        <nav className="store-nav" aria-label="Навигация по витрине">
-          <a href="#catalog">Каталог</a>
-          <button type="button" className="store-management-link" onClick={onOpenManagement}>Управление</button>
-        </nav>
-      </header>
+        <header className="store-header">
+          <div className="store-header-inner">
+            <a className="store-brand" href="/" aria-label="Детали, главная страница">
+              <span className="store-brand-mark" aria-hidden="true">Д</span>
+              <strong>Детали</strong>
+            </a>
+            <nav className="store-nav" aria-label="Навигация по витрине">
+              <a href="#catalog">Каталог</a>
+              {isTest && <span className="store-environment-badge">Тестовый сервер</span>}
+              <button type="button" className="store-management-link" onClick={onOpenManagement}>Управление</button>
+            </nav>
+          </div>
+        </header>
 
       <main id="main-content" className="store-main" tabIndex="-1">
-        <section className="store-hero" aria-labelledby="store-title">
-          <div className="store-hero-copy">
-            <div className="store-hero-labels">
-              <p className="store-kicker"><span aria-hidden="true" /> Каталог магазина</p>
-              {isTest && <span className="store-environment-badge">Тестовый сервер</span>}
-            </div>
-            <h1 id="store-title">Найдите нужную деталь</h1>
-            <p className="store-hero-description">Просматривайте наименования и артикулы из каталога магазина.</p>
-            <form className="store-search" onSubmit={submitSearch} role="search">
-              <label className="visually-hidden" htmlFor="store-search-input">Поиск по названию или артикулу</label>
-              <input
-                id="store-search-input"
-                type="search"
-                name="q"
-                value={searchText}
-                onChange={(event) => setSearchText(event.target.value)}
-                placeholder="Название или артикул…"
-                autoComplete="off"
-              />
-              <button type="submit">Найти</button>
-            </form>
-            <a className="store-hero-anchor" href="#catalog">Перейти к каталогу <span aria-hidden="true">↓</span></a>
-          </div>
-          <div className="store-hero-graphic" role="img" aria-label="Схематичное изображение детали">
-            <div className="store-hero-index"><span>КАТАЛОГ</span><strong>Детали и артикулы</strong></div>
-            <PartMark />
-            <div className="store-hero-stamp"><span aria-hidden="true">●</span> данные MySQL</div>
-            <div className="store-hero-rule" aria-hidden="true" />
-          </div>
-        </section>
+          <form className="store-search" onSubmit={submitSearch} role="search">
+            <label className="visually-hidden" htmlFor="store-search-input">Поиск по названию или артикулу</label>
+            <input
+              id="store-search-input"
+              type="search"
+              name="q"
+              value={searchText}
+              onChange={(event) => setSearchText(event.target.value)}
+              placeholder="Название или артикул"
+              autoComplete="off"
+            />
+            <button type="submit">Найти</button>
+          </form>
 
         {selectedId && (
           <section className="store-detail" aria-labelledby="product-title">
             <div className="store-detail-heading">
-              <div><p className="store-kicker">Карточка автозапчасти</p><h2 id="product-title">Сведения о детали</h2></div>
+                <h2 id="product-title">Информация о детали</h2>
               <button className="store-back-button" type="button" onClick={closeDetails}>Назад к каталогу</button>
             </div>
             {detailStatus === 'loading' && <p className="store-message" role="status" aria-live="polite">Загружаем карточку…</p>}
@@ -248,7 +217,7 @@ export default function Storefront({ onOpenManagement, isTest = false }) {
 
         <section id="catalog" className="store-catalog" aria-labelledby="catalog-title">
           <div className="store-catalog-heading">
-            <div><p className="store-kicker">Ассортимент</p><h2 id="catalog-title">Каталог автозапчастей</h2></div>
+              <h1 id="catalog-title">Каталог автозапчастей</h1>
               <div className="store-count-group">
                 {listStatus === 'ready' && <p className="store-count">{formatPositionCount(items.length)}</p>}
                 <button
@@ -280,10 +249,9 @@ export default function Storefront({ onOpenManagement, isTest = false }) {
                 {items.map((item) => <ProductCard key={item.i_item_ID} item={item} query={query} onSelect={openDetails} />)}
             </div>
           )}
-          <p className="store-catalog-note">Витрина показывает данные каталога. Цены продажи и складские остатки в базе не ведутся.</p>
         </section>
       </main>
-      <footer className="store-footer"><span>Детали</span><span>Локальный учебный каталог автозапчастей</span></footer>
+      <footer className="store-footer"><span>Детали</span></footer>
     </div>
   )
 }
