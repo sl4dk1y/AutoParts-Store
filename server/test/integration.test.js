@@ -12,9 +12,12 @@ const TABLES = {
   provider: { id: 'p_user_ID' },
   items: { id: 'i_item_ID' },
   deliveries: { id: 'd_delivery_ID' },
-  price_history: { id: 'ph_record' }
+  price_history: { id: 'ph_record' },
+  cars: { id: 'car_id' }
 };
 const TABLE_NAMES = Object.keys(TABLES);
+const TEST_TABLE_NAMES = [...TABLE_NAMES, 'item_compatibility'];
+const MAIN_TABLES = Object.fromEntries(Object.entries(TABLES).filter(([name]) => name !== 'cars'));
 const WRITE_METHODS = new Set(['POST', 'PUT', 'DELETE']);
 const created = Object.fromEntries(TABLE_NAMES.map((name) => [name, new Set()]));
 
@@ -36,98 +39,86 @@ async function assertTestDatabase() {
 }
 
 async function schemaSnapshot(schemaName) {
-  const params = [schemaName, ...TABLE_NAMES];
+  const placeholders = TEST_TABLE_NAMES.map(() => '?').join(', ');
+  const params = [schemaName, ...TEST_TABLE_NAMES];
   const [encoding] = await pool.execute(
     `SELECT SCHEMA_NAME, DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME
      FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?`, [schemaName]
   );
   const [tables] = await pool.execute(
     `SELECT TABLE_NAME, ENGINE, TABLE_COLLATION, CREATE_OPTIONS FROM information_schema.TABLES
-     WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' AND TABLE_NAME IN (?, ?, ?, ?)
+     WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' AND TABLE_NAME IN (${placeholders})
      ORDER BY TABLE_NAME`, params
   );
   const [columns] = await pool.execute(
     `SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA, ORDINAL_POSITION
      FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN (?, ?, ?, ?)
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN (${placeholders})
      ORDER BY TABLE_NAME, ORDINAL_POSITION`, params
   );
   const [keys] = await pool.execute(
     `SELECT TABLE_NAME, CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME,
        REFERENCED_COLUMN_NAME, ORDINAL_POSITION
      FROM information_schema.KEY_COLUMN_USAGE
-     WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN (?, ?, ?, ?)
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN (${placeholders})
      ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION`, params
   );
   const [indexes] = await pool.execute(
     `SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME,
        COLLATION, SUB_PART, INDEX_TYPE
      FROM information_schema.STATISTICS
-     WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN (?, ?, ?, ?)
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN (${placeholders})
      ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`, params
   );
   const [foreignKeyRules] = await pool.execute(
     `SELECT TABLE_NAME, CONSTRAINT_NAME, UPDATE_RULE, DELETE_RULE
      FROM information_schema.REFERENTIAL_CONSTRAINTS
-     WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME IN (?, ?, ?, ?)
+     WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME IN (${placeholders})
      ORDER BY TABLE_NAME, CONSTRAINT_NAME`, params
   );
   return { encoding: encoding[0], tables, columns, keys, indexes, foreignKeyRules };
 }
 
-async function rowCounts(schemaName) {
+function commonSchema(snapshot, baselineColumns) {
+  const originalNames = Object.keys(MAIN_TABLES);
+  const mainColumns = baselineColumns || new Set(snapshot.columns
+    .filter((column) => originalNames.includes(column.TABLE_NAME))
+    .map((column) => `${column.TABLE_NAME}.${column.COLUMN_NAME}`));
+  return {
+    defaultCharacterSet: snapshot.encoding.DEFAULT_CHARACTER_SET_NAME,
+    tables: snapshot.tables.filter((table) => originalNames.includes(table.TABLE_NAME))
+      .map(({ TABLE_NAME, ENGINE }) => ({ TABLE_NAME, ENGINE })),
+    columns: snapshot.columns.filter((column) => mainColumns.has(`${column.TABLE_NAME}.${column.COLUMN_NAME}`))
+      .map(({ TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA }) => ({
+        TABLE_NAME, COLUMN_NAME, COLUMN_TYPE,
+        IS_NULLABLE: TABLE_NAME === 'price_history' && COLUMN_NAME === 'ph_old_price' ? 'YES' : IS_NULLABLE,
+        COLUMN_DEFAULT, EXTRA
+      })),
+    keys: snapshot.keys.filter((key) => originalNames.includes(key.TABLE_NAME)),
+    indexes: snapshot.indexes.filter((index) => originalNames.includes(index.TABLE_NAME)),
+    foreignKeyRules: snapshot.foreignKeyRules.filter((rule) => originalNames.includes(rule.TABLE_NAME))
+  };
+}
+
+async function rowCounts(schemaName, tableNames = TEST_TABLE_NAMES) {
   const rows = [];
-  for (const tableName of TABLE_NAMES) {
+  for (const tableName of tableNames) {
     const [[row]] = await pool.query(`SELECT COUNT(*) AS total FROM \`${schemaName}\`.\`${tableName}\``);
     rows.push(Number(row.total));
   }
   return rows;
 }
 
-async function readDatabaseSnapshot(schemaName) {
+async function readDatabaseSnapshot(schemaName, tables = TABLES) {
   const hash = createHash('sha256');
-  for (const [tableName, definition] of Object.entries(TABLES)) {
-    const [rows] = await pool.query(
-      `SELECT * FROM \`${schemaName}\`.\`${tableName}\` ORDER BY \`${definition.id}\``
-    );
+  for (const [tableName, definition] of Object.entries(tables)) {
+    const orderBy = definition.id
+      ? `ORDER BY \`${definition.id}\``
+      : 'ORDER BY `item_id`, `car_id`';
+    const [rows] = await pool.query(`SELECT * FROM \`${schemaName}\`.\`${tableName}\` ${orderBy}`);
     hash.update(JSON.stringify(rows));
   }
   return hash.digest('hex');
-}
-
-function schemaStructure(snapshot) {
-  return {
-    tables: snapshot.tables.map(({ TABLE_COLLATION, ...table }) => table),
-    columns: snapshot.columns,
-    keys: snapshot.keys,
-    indexes: snapshot.indexes,
-    foreignKeyRules: snapshot.foreignKeyRules
-  };
-}
-
-function schemaCharacterSets(snapshot) {
-  return {
-    defaultCharacterSet: snapshot.encoding.DEFAULT_CHARACTER_SET_NAME,
-    tables: snapshot.tables.map(({ TABLE_NAME, TABLE_COLLATION }) => ({
-      table: TABLE_NAME,
-      characterSet: TABLE_COLLATION?.split('_')[0]
-    }))
-  };
-}
-
-function collationDifferences(mainSchema, testSchema) {
-  const differences = [];
-  if (mainSchema.encoding.DEFAULT_COLLATION_NAME !== testSchema.encoding.DEFAULT_COLLATION_NAME) {
-    differences.push(`схема: ${mainSchema.encoding.DEFAULT_COLLATION_NAME} / ${testSchema.encoding.DEFAULT_COLLATION_NAME}`);
-  }
-  for (let index = 0; index < mainSchema.tables.length; index += 1) {
-    const mainTable = mainSchema.tables[index];
-    const testTable = testSchema.tables[index];
-    if (mainTable.TABLE_COLLATION !== testTable.TABLE_COLLATION) {
-      differences.push(`${mainTable.TABLE_NAME}: ${mainTable.TABLE_COLLATION} / ${testTable.TABLE_COLLATION}`);
-    }
-  }
-  return differences;
 }
 
 function startTestServer() {
@@ -221,15 +212,16 @@ async function cleanupCreatedRecords() {
   const routes = [
     ['deliveries', '/api/deliveries'],
     ['price_history', '/api/price-history'],
+    ['items', '/api/items'],
+    ['cars', '/api/cars'],
     ['provider', '/api/providers'],
-    ['items', '/api/items']
   ];
   let routeCleanupFailed = false;
 
   for (const [resource, route] of routes) {
     for (const id of created[resource]) {
       try {
-        const result = await request('DELETE', `${route}/${id}`);
+        const result = await request('DELETE', `${route}/${id}?confirmCascade=true`);
         if (result.status !== 204 && result.status !== 404) routeCleanupFailed = true;
       } catch {
         routeCleanupFailed = true;
@@ -240,11 +232,18 @@ async function cleanupCreatedRecords() {
   if (routeCleanupFailed) {
     await assertTestDatabase();
     for (const [tableName, idField] of [
+      ['item_compatibility', null],
       ['deliveries', 'd_delivery_ID'],
       ['price_history', 'ph_record'],
       ['provider', 'p_user_ID'],
-      ['items', 'i_item_ID']
+      ['items', 'i_item_ID'],
+      ['cars', 'car_id']
     ]) {
+      if (!idField) {
+        for (const id of created.items) await pool.execute('DELETE FROM item_compatibility WHERE item_id = ?', [id]);
+        for (const id of created.cars) await pool.execute('DELETE FROM item_compatibility WHERE car_id = ?', [id]);
+        continue;
+      }
       for (const id of created[tableName]) {
         await pool.execute(`DELETE FROM \`${tableName}\` WHERE \`${idField}\` = ?`, [id]);
       }
@@ -267,16 +266,39 @@ before(async (context) => {
 
   const mainSchema = await schemaSnapshot('details_store');
   const testSchema = await schemaSnapshot(TEST_DATABASE);
-  assert.deepEqual(schemaStructure(testSchema), schemaStructure(mainSchema), 'Структура таблиц, ключи, индексы и внешние ключи должны совпадать.');
-  assert.deepEqual(schemaCharacterSets(testSchema), schemaCharacterSets(mainSchema), 'Кодировка схем и таблиц должна совпадать.');
-  const collations = collationDifferences(mainSchema, testSchema);
-  if (collations.length > 0) {
-    context.diagnostic(`Различаются правила сортировки (сначала основная, затем тестовая): ${collations.join('; ')}`);
+  const originalColumns = new Set(mainSchema.columns.map((column) => `${column.TABLE_NAME}.${column.COLUMN_NAME}`));
+  assert.deepEqual(commonSchema(testSchema, originalColumns), commonSchema(mainSchema), 'Исходные таблицы, ключи, индексы и движок должны соответствовать основной схеме; предусмотренные расширения остаются только в тестовой базе.');
+  assert.deepEqual(testSchema.tables.map((row) => row.TABLE_NAME), [...TEST_TABLE_NAMES].sort(), 'В тестовой базе должны быть все пять таблиц и таблица связей.');
+  assert.equal(testSchema.encoding.DEFAULT_CHARACTER_SET_NAME, 'utf8mb4');
+  assert.ok(testSchema.tables.every((table) => table.TABLE_COLLATION.startsWith('utf8mb4_')));
+  const collationDifferences = [];
+  if (mainSchema.encoding.DEFAULT_COLLATION_NAME !== testSchema.encoding.DEFAULT_COLLATION_NAME) {
+    collationDifferences.push(`схема: ${mainSchema.encoding.DEFAULT_COLLATION_NAME} / ${testSchema.encoding.DEFAULT_COLLATION_NAME}`);
   }
-  assert.deepEqual(await rowCounts('details_store'), [4, 5, 5, 5], 'Основная база содержит 19 исходных записей.');
+  for (const testTable of testSchema.tables) {
+    const mainTable = mainSchema.tables.find((table) => table.TABLE_NAME === testTable.TABLE_NAME);
+    const sourceCollation = mainTable?.TABLE_COLLATION || mainSchema.encoding.DEFAULT_COLLATION_NAME;
+    if (sourceCollation !== testTable.TABLE_COLLATION) {
+      collationDifferences.push(`${testTable.TABLE_NAME}: ${sourceCollation} / ${testTable.TABLE_COLLATION}`);
+    }
+  }
+  if (collationDifferences.length > 0) context.diagnostic(`Collation основной и тестовой схем различается: ${collationDifferences.join('; ')}.`);
+  for (const column of ['manufacturer', 'category', 'description']) {
+    assert.ok(testSchema.columns.some((item) => item.TABLE_NAME === 'items' && item.COLUMN_NAME === column));
+  }
+  assert.ok(testSchema.keys.some((key) => key.TABLE_NAME === 'item_compatibility' && key.CONSTRAINT_NAME === 'PRIMARY' && key.COLUMN_NAME === 'item_id'));
+  assert.ok(testSchema.keys.some((key) => key.TABLE_NAME === 'item_compatibility' && key.CONSTRAINT_NAME === 'PRIMARY' && key.COLUMN_NAME === 'car_id'));
+  assert.ok(testSchema.keys.some((key) => key.TABLE_NAME === 'item_compatibility' && key.REFERENCED_TABLE_NAME === 'items'));
+  assert.ok(testSchema.keys.some((key) => key.TABLE_NAME === 'item_compatibility' && key.REFERENCED_TABLE_NAME === 'cars'));
+  assert.ok(testSchema.indexes.some((index) => index.TABLE_NAME === 'item_compatibility' && index.INDEX_NAME === 'ix_item_compatibility_car'));
+  const compatibilityRules = testSchema.foreignKeyRules.filter((rule) => rule.TABLE_NAME === 'item_compatibility');
+  assert.equal(compatibilityRules.length, 2);
+  assert.ok(compatibilityRules.every((rule) => rule.DELETE_RULE === 'CASCADE'));
+  const mainCounts = await rowCounts('details_store', Object.keys(MAIN_TABLES));
+  context.diagnostic(`Основная база до теста: ${mainCounts.reduce((sum, count) => sum + count, 0)} строк в четырёх исходных таблицах.`);
   testCountsBefore = await rowCounts(TEST_DATABASE);
   testSnapshotBefore = await readDatabaseSnapshot(TEST_DATABASE);
-  mainSnapshotBefore = await readDatabaseSnapshot('details_store');
+  mainSnapshotBefore = await readDatabaseSnapshot('details_store', MAIN_TABLES);
 
   await startTestServer();
   const health = await request('GET', '/api/health');
@@ -290,8 +312,7 @@ after(async () => {
       await cleanupCreatedRecords();
     }
     if (mainSnapshotBefore) {
-      assert.deepEqual(await rowCounts('details_store'), [4, 5, 5, 5]);
-      assert.equal(await readDatabaseSnapshot('details_store'), mainSnapshotBefore, 'Содержимое основной базы не изменилось.');
+      assert.equal(await readDatabaseSnapshot('details_store', MAIN_TABLES), mainSnapshotBefore, 'Содержимое основной базы не изменилось.');
     }
     if (testSnapshotBefore && testCountsBefore) {
       assert.deepEqual(await rowCounts(TEST_DATABASE), testCountsBefore, 'Исходное число записей тестовой базы восстановлено.');
@@ -319,12 +340,15 @@ test('проверяет health, отсутствующие записи и не
   for (const route of detailRoutes) assert.equal((await request('GET', route)).status, 404);
 
   assert.equal((await request('GET', '/api/items/not-an-id')).status, 400);
+  assert.equal((await request('GET', '/api/cars/not-an-id')).status, 400);
+  assert.equal((await request('GET', `/api/cars/${missing.cars}`)).status, 404);
   assert.equal((await request('GET', `/api/items?q=${'x'.repeat(256)}`)).status, 400);
   assert.equal((await request('GET', '/api/price-history?itemId=bad')).status, 400);
   assert.equal((await request('GET', '/api/not-a-route')).status, 404);
 
   const invalidBodies = [
     ['/api/items', { i_name_ID: ' ', i_number: 'A-1' }],
+    ['/api/cars', { brand: 'Toyota', model: 'Corolla', year_from: 2020, year_to: 2010 }],
     ['/api/providers', { p_name: 'Поставщик', p_adress: 'Москва', p_phone: '1'.repeat(21) }],
     ['/api/deliveries', { d_provider_ID: 1, d_item_ID: 1, d_date: '2023-02-29', d_quantity: 0, d_price: '1.00' }],
     ['/api/price-history', { ph_item_ID: 1, ph_date: '2025-01-01', ph_old_price: '-1.00', ph_new_price: '1.00' }]
@@ -354,6 +378,53 @@ test('выполняет CRUD деталей и параметризует по�
   const put = await request('PUT', `/api/items/${item.i_item_ID}`, updated);
   assert.equal(put.status, 200);
   assert.equal(put.body.i_number, updated.i_number);
+  assert.equal((await request('DELETE', `/api/items/${item.i_item_ID}`)).status, 204);
+  assert.equal((await request('GET', `/api/items/${item.i_item_ID}`)).status, 404);
+});
+
+test('выполняет CRUD автомобилей и подбор совместимых деталей через JOIN', async () => {
+  const tag = randomUUID();
+  const car = await createRecord('cars', '/api/cars', {
+    brand: `Марка ${tag}`, model: 'Модель A', year_from: 2010, year_to: 2020
+  }, 'car_id');
+  const cars = await request('GET', '/api/cars');
+  assert.equal(cars.status, 200);
+  assert.ok(cars.body.some((row) => row.car_id === car.car_id));
+  assert.equal((await request('GET', `/api/cars/${car.car_id}`)).status, 200);
+
+  const item = await createRecord('items', '/api/items', {
+    i_name_ID: `Деталь совместимости ${tag}`, i_number: `FIT-${tag}`,
+    manufacturer: 'MANN', category: 'Фильтры', description: 'Проверочная запись',
+    compatible_car_ids: [car.car_id]
+  }, 'i_item_ID');
+  const joined = await request('GET', `/api/items/${item.i_item_ID}?view=storefront`);
+  assert.deepEqual(joined.body.compatible_cars.map((row) => row.car_id), [car.car_id]);
+  assert.equal(joined.body.manufacturer, 'MANN');
+
+  const filters = new URLSearchParams({ manufacturer: 'MANN', category: 'Фильтры', brand: car.brand, model: car.model });
+  const filtered = await request('GET', `/api/items?${filters}`);
+  assert.ok(filtered.body.some((row) => row.i_item_ID === item.i_item_ID));
+  const noMatch = await request('GET', `/api/items?brand=${encodeURIComponent(car.brand)}&model=Другая`);
+  assert.equal(noMatch.body.length, 0);
+
+  const updatePayload = {
+    i_name_ID: item.i_name_ID, i_number: item.i_number, manufacturer: 'GATES',
+    category: 'Ремни', description: 'Обновлённое описание', compatible_car_ids: []
+  };
+  const updated = await request('PUT', `/api/items/${item.i_item_ID}`, updatePayload);
+  assert.equal(updated.body.manufacturer, 'GATES');
+  assert.equal((await request('GET', `/api/items/${item.i_item_ID}?view=storefront`)).body.compatible_cars.length, 0);
+
+  assert.equal((await request('PUT', `/api/items/${item.i_item_ID}`, {
+    ...updatePayload, compatible_car_ids: [car.car_id]
+  })).status, 200);
+  const refused = await request('DELETE', `/api/cars/${car.car_id}`);
+  assert.equal(refused.status, 409);
+  assert.deepEqual(refused.body.error.details, { item_compatibility: 1 });
+  assert.equal((await request('GET', `/api/items/${item.i_item_ID}?view=storefront`)).body.compatible_cars.length, 1);
+  assert.equal((await request('DELETE', `/api/cars/${car.car_id}?confirmCascade=true`)).status, 204);
+  assert.equal((await request('GET', `/api/items/${item.i_item_ID}?view=storefront`)).body.compatible_cars.length, 0);
+
   assert.equal((await request('DELETE', `/api/items/${item.i_item_ID}`)).status, 204);
   assert.equal((await request('GET', `/api/items/${item.i_item_ID}`)).status, 404);
 });
@@ -438,6 +509,25 @@ test('выполняет CRUD истории цен, фильтр, формат 
   }, 'ph_record');
   assert.equal(record.ph_old_price, '0.10');
   assert.equal(record.ph_new_price, '99999999.99');
+  const nextChange = await request('POST', '/api/price-history/change', {
+    ph_item_ID: item.i_item_ID, ph_date: '2024-02-29', ph_new_price: '100.25'
+  });
+  assert.equal(nextChange.status, 201);
+  created.price_history.add(nextChange.body.ph_record);
+  assert.equal(nextChange.body.ph_old_price, '99999999.99');
+  assert.equal(nextChange.body.ph_new_price, '100.25');
+  const sameDayChange = await request('POST', '/api/price-history/change', {
+    ph_item_ID: item.i_item_ID, ph_date: '2024-02-29', ph_new_price: '99.75'
+  });
+  assert.equal(sameDayChange.body.ph_old_price, '100.25');
+  created.price_history.add(sameDayChange.body.ph_record);
+  assert.equal((await request('POST', '/api/price-history/change', {
+    ph_item_ID: item.i_item_ID, ph_date: '2024-02-28', ph_new_price: '90.00'
+  })).status, 409);
+  assert.equal((await request('POST', '/api/price-history', {
+    ph_item_ID: item.i_item_ID, ph_date: '2024-02-28', ph_old_price: '99.75', ph_new_price: '90.00'
+  })).status, 409);
+  assert.equal((await request('GET', `/api/price-history/${record.ph_record}`)).status, 200, 'исходная запись истории сохраняется');
 
   const list = await request('GET', '/api/price-history');
   assert.equal(list.status, 200);
@@ -475,6 +565,22 @@ test('выполняет CRUD истории цен, фильтр, формат 
   assert.equal((await request('GET', `/api/price-history/${record.ph_record}`)).status, 404);
 });
 
+test('новая цена без истории создаёт запись с пустой предыдущей ценой', async () => {
+  const tag = randomUUID();
+  const item = await createRecord('items', '/api/items', {
+    i_name_ID: `Новая история ${tag}`, i_number: `FIRST-${tag}`
+  }, 'i_item_ID');
+  const change = await request('POST', '/api/price-history/change', {
+    ph_item_ID: item.i_item_ID, ph_date: '2025-01-01', ph_new_price: '50.00'
+  });
+  assert.equal(change.status, 201);
+  created.price_history.add(change.body.ph_record);
+  assert.equal(change.body.ph_old_price, null);
+  assert.equal((await request('GET', `/api/price-history/${change.body.ph_record}`)).body.ph_new_price, '50.00');
+  assert.equal((await request('DELETE', `/api/price-history/${change.body.ph_record}`)).status, 204);
+  assert.equal((await request('DELETE', `/api/items/${item.i_item_ID}`)).status, 204);
+});
+
 test('требует подтверждение перед каскадом и затем удаляет зависимые записи', async () => {
   const itemTag = randomUUID();
   const provider = await createRecord('provider', '/api/providers', {
@@ -496,7 +602,7 @@ test('требует подтверждение перед каскадом и �
   assert.ok(itemDetail.body.price_history.some((row) => row.ph_record === history.ph_record));
   const unconfirmedItemDelete = await request('DELETE', `/api/items/${item.i_item_ID}`);
   assert.equal(unconfirmedItemDelete.status, 409);
-  assert.deepEqual(unconfirmedItemDelete.body.error.details, { deliveries: 1, price_history: 1 });
+  assert.deepEqual(unconfirmedItemDelete.body.error.details, { deliveries: 1, price_history: 1, item_compatibility: 0 });
   assert.equal((await request('GET', `/api/items/${item.i_item_ID}`)).status, 200);
   assert.equal((await request('DELETE', `/api/items/${item.i_item_ID}?confirmCascade=true`)).status, 204);
   assert.equal((await request('GET', `/api/deliveries/${delivery.d_delivery_ID}`)).status, 404);

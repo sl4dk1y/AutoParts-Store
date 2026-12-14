@@ -28,12 +28,25 @@ function formatPositionCount(value) {
   return `${new Intl.NumberFormat('ru-RU').format(value)} ${word}`
 }
 
+const banners = [
+  {
+    title: 'Подбор по марке и модели',
+    description: 'Цены и подбор по автомобилю показаны на демонстрационных данных.',
+    image: '/parts-banner.svg',
+  },
+]
+
+function uniqueValues(rows, field) {
+  return [...new Set(rows.map((row) => row[field]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru'))
+}
+
 function ProductCard({ item, query, onSelect }) {
   const href = buildStorefrontLocation({ pathname: '', search: '', hash: '' }, query, item.i_item_ID)
   return (
     <article className="store-product">
       <div className="store-product-copy">
         <h3>{item.i_name_ID}</h3>
+        {(item.manufacturer || item.category) && <p className="store-product-details">{[item.manufacturer, item.category].filter(Boolean).join(' · ')}</p>}
         <p>Артикул <code>{item.i_number}</code></p>
       </div>
       <a
@@ -59,6 +72,9 @@ export default function Storefront({ onOpenManagement, isTest = false }) {
   const [listRevision, setListRevision] = useState(0)
   const [detailRevision, setDetailRevision] = useState(0)
   const [items, setItems] = useState([])
+  const [filterItems, setFilterItems] = useState([])
+  const [cars, setCars] = useState([])
+  const [filters, setFilters] = useState({ brand: '', model: '', category: '', manufacturer: '' })
   const [listStatus, setListStatus] = useState('loading')
   const [listError, setListError] = useState('')
   const [detail, setDetail] = useState(null)
@@ -67,9 +83,23 @@ export default function Storefront({ onOpenManagement, isTest = false }) {
 
   useEffect(() => {
     const controller = new AbortController()
+    Promise.all([api.items.list('', controller.signal), api.cars.list(controller.signal)])
+      .then(([rows, carRows]) => {
+        if (controller.signal.aborted) return
+        setFilterItems(rows)
+        setCars(carRows)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCars([])
+      })
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
     setListStatus('loading')
     setListError('')
-    api.items.list(query, controller.signal)
+    api.items.list(query, controller.signal, filters)
       .then((rows) => {
         if (controller.signal.aborted) return
         setItems(rows)
@@ -82,7 +112,7 @@ export default function Storefront({ onOpenManagement, isTest = false }) {
         setListStatus('error')
       })
     return () => controller.abort()
-  }, [query, listRevision])
+  }, [query, filters, listRevision])
 
   useEffect(() => {
     if (!selectedId) {
@@ -102,10 +132,9 @@ export default function Storefront({ onOpenManagement, isTest = false }) {
       return () => controller.abort()
     }
 
-    api.items.list('', controller.signal)
-      .then((rows) => {
+    api.items.getStorefront(id, controller.signal)
+      .then((found) => {
         if (controller.signal.aborted) return
-        const found = rows.find((item) => item.i_item_ID === id)
         setDetail(found || null)
         setDetailStatus(found ? 'ready' : 'missing')
       })
@@ -147,6 +176,15 @@ export default function Storefront({ onOpenManagement, isTest = false }) {
     setListRevision((revision) => revision + 1)
   }
 
+  function updateFilter(name, value) {
+    setFilters((current) => ({
+      ...current,
+      [name]: value,
+      ...(name === 'brand' ? { model: '' } : {}),
+    }))
+    setSelectedId('')
+  }
+
   function openDetails(itemId) {
     const value = String(itemId)
     setSelectedId(value)
@@ -177,7 +215,7 @@ export default function Storefront({ onOpenManagement, isTest = false }) {
         </header>
 
       <main id="main-content" className="store-main" tabIndex="-1">
-          <form className="store-search" onSubmit={submitSearch} role="search">
+        <form className="store-search" onSubmit={submitSearch} role="search">
             <label className="visually-hidden" htmlFor="store-search-input">Поиск по названию или артикулу</label>
             <input
               id="store-search-input"
@@ -190,6 +228,49 @@ export default function Storefront({ onOpenManagement, isTest = false }) {
             />
             <button type="submit">Найти</button>
           </form>
+
+        <div className="store-filters" aria-label="Фильтры каталога">
+          <label>
+            <span>Марка</span>
+            <select value={filters.brand} onChange={(event) => updateFilter('brand', event.target.value)}>
+              <option value="">Все марки</option>
+              {uniqueValues(cars, 'brand').map((brand) => <option key={brand} value={brand}>{brand}</option>)}
+            </select>
+          </label>
+          <label>
+            <span>Модель</span>
+            <select value={filters.model} disabled={!filters.brand} onChange={(event) => updateFilter('model', event.target.value)}>
+              <option value="">Все модели</option>
+              {uniqueValues(cars.filter((car) => car.brand === filters.brand), 'model').map((model) => <option key={model} value={model}>{model}</option>)}
+            </select>
+          </label>
+          <label>
+            <span>Категория</span>
+            <select value={filters.category} onChange={(event) => updateFilter('category', event.target.value)}>
+              <option value="">Все категории</option>
+              {uniqueValues(filterItems, 'category').map((category) => <option key={category} value={category}>{category}</option>)}
+            </select>
+          </label>
+          <label>
+            <span>Производитель</span>
+            <select value={filters.manufacturer} onChange={(event) => updateFilter('manufacturer', event.target.value)}>
+              <option value="">Все производители</option>
+              {uniqueValues(filterItems, 'manufacturer').map((manufacturer) => <option key={manufacturer} value={manufacturer}>{manufacturer}</option>)}
+            </select>
+          </label>
+        </div>
+
+        {banners.map((banner) => {
+          const content = (
+            <>
+              <div><h2>{banner.title}</h2><p>{banner.description}</p></div>
+              <img src={banner.image} width="120" height="78" alt="" />
+            </>
+          )
+          return banner.href
+            ? <a className="store-banner" key={banner.title} href={banner.href}>{content}</a>
+            : <article className="store-banner" key={banner.title}>{content}</article>
+        })}
 
         {selectedId && (
           <section className="store-detail" aria-labelledby="product-title">
@@ -206,11 +287,22 @@ export default function Storefront({ onOpenManagement, isTest = false }) {
             )}
             {detailStatus === 'missing' && <p className="store-message" role="status" aria-live="polite">Эта автозапчасть больше не найдена в каталоге. Вернитесь к списку и выберите другую.</p>}
             {detailStatus === 'ready' && detail && (
-              <dl className="store-detail-fields">
-                <div><dt>Наименование</dt><dd>{detail.i_name_ID}</dd></div>
-                <div><dt>Артикул</dt><dd><code>{detail.i_number}</code></dd></div>
-                <div><dt>Идентификатор</dt><dd>№ {detail.i_item_ID}</dd></div>
-              </dl>
+              <>
+                <dl className="store-detail-fields">
+                  <div><dt>Наименование</dt><dd>{detail.i_name_ID}</dd></div>
+                  <div><dt>Артикул</dt><dd><code>{detail.i_number}</code></dd></div>
+                  <div><dt>Производитель</dt><dd>{detail.manufacturer || 'Не указан'}</dd></div>
+                  <div><dt>Категория</dt><dd>{detail.category || 'Не указана'}</dd></div>
+                  {detail.description && <div><dt>Описание</dt><dd>{detail.description}</dd></div>}
+                </dl>
+                <div className="store-fitment">
+                  <h3>Совместимые автомобили</h3>
+                  {detail.compatible_cars.length
+                    ? <ul>{detail.compatible_cars.map((car) => <li key={car.car_id}>{car.brand} {car.model}</li>)}</ul>
+                    : <p>Автомобили не указаны.</p>}
+                  <p className="store-fitment-note">Демонстрационные связи не подтверждают техническую совместимость.</p>
+                </div>
+              </>
             )}
           </section>
         )}

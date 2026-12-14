@@ -4,6 +4,7 @@ const createItemsRouter = require('./routes/items');
 const createProvidersRouter = require('./routes/providers');
 const createDeliveriesRouter = require('./routes/deliveries');
 const createPriceHistoryRouter = require('./routes/price-history');
+const createCarsRouter = require('./routes/cars');
 const { HttpError } = require('./lib/validation');
 const { asyncRoute, handleError, sendError } = require('./lib/http');
 
@@ -30,6 +31,7 @@ function createApp({ pool, clientOrigin = 'http://localhost:3001' }) {
   app.use('/api/providers', createProvidersRouter(pool));
   app.use('/api/deliveries', createDeliveriesRouter(pool));
   app.use('/api/price-history', createPriceHistoryRouter(pool));
+  app.use('/api/cars', createCarsRouter(pool));
 
   app.use('/api', (req, res) => sendError(res, new HttpError(404, 'NOT_FOUND', 'Маршрут не найден.')));
   app.use(handleError);

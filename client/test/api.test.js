@@ -2,7 +2,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ApiError, createApi } from '../src/api.js'
 
-const item = { i_item_ID: 1, i_name_ID: 'Фильтр', i_number: 'A-1' }
+const item = {
+  i_item_ID: 1,
+  i_name_ID: 'Фильтр',
+  i_number: 'A-1',
+  manufacturer: '',
+  category: '',
+  description: '',
+}
 
 function jsonResponse(value, status = 200) {
   return new Response(JSON.stringify(value), {
@@ -25,6 +32,27 @@ test('reads JSON lists and passes an AbortSignal to Fetch', async () => {
   assert.deepEqual(await client.items.list('A 1', controller.signal), [item])
   assert.equal(call.url, 'http://localhost:3001/api/items?q=A+1')
   assert.equal(call.options.signal, controller.signal)
+})
+
+test('encodes catalog filters and exposes the car and price-change routes', async () => {
+  const calls = []
+  const car = { car_id: 8, brand: 'Лада', model: 'Гранта', year_from: 2011, year_to: null }
+  const changedPrice = {
+    ph_record: 2, ph_item_ID: 1, ph_date: '2025-01-31', ph_old_price: null, ph_new_price: '1250.50'
+  }
+  const client = createApi({ fetchImpl: async (url, options) => {
+    calls.push({ url, options })
+    if (url.includes('/api/items')) return jsonResponse([item])
+    if (url.includes('/api/cars')) return jsonResponse([car])
+    return jsonResponse(changedPrice, 201)
+  } })
+
+  assert.deepEqual(await client.items.list('', undefined, { brand: 'Лада', model: 'Гранта' }), [item])
+  assert.match(calls[0].url, /brand=%D0%9B%D0%B0%D0%B4%D0%B0&model=%D0%93%D1%80%D0%B0%D0%BD%D1%82%D0%B0/)
+  assert.deepEqual(await client.cars.list(), [car])
+  assert.equal((await client.priceHistory.change({ ph_item_ID: 1, ph_date: '2025-01-31', ph_new_price: '1250.50' })).ph_old_price, null)
+  assert.equal(calls[2].url, '/api/price-history/change')
+  assert.equal(calls[2].options.method, 'POST')
 })
 
 test('returns null for an HTTP 204 response', async () => {

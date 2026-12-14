@@ -98,10 +98,12 @@ export function createApi({ fetchImpl = globalThis.fetch, baseUrl = '' } = {}) {
     return request(path, options).then((result) => expectFields(result, fields, label))
   }
 
-  const itemFields = ['i_item_ID', 'i_name_ID', 'i_number']
+  const itemFields = ['i_item_ID', 'i_name_ID', 'i_number', 'manufacturer', 'category', 'description']
+  const itemDetailFields = [...itemFields, 'compatible_car_ids', 'compatible_cars', 'deliveries', 'price_history']
   const providerFields = ['p_user_ID', 'p_name', 'p_adress', 'p_phone']
   const deliveryFields = ['d_delivery_ID', 'd_provider_ID', 'd_item_ID', 'd_date', 'd_quantity', 'd_price']
   const priceFields = ['ph_record', 'ph_item_ID', 'ph_date', 'ph_old_price', 'ph_new_price']
+  const carFields = ['car_id', 'brand', 'model', 'year_from', 'year_to']
 
   function resource(path, fields, label) {
     return {
@@ -120,10 +122,15 @@ export function createApi({ fetchImpl = globalThis.fetch, baseUrl = '' } = {}) {
     health: (signal) => record('/api/health', ['status', 'database'], 'состояние сервера', { signal }),
     items: {
       ...resource('/api/items', itemFields, 'автозапчасти'),
-      list: (query = '', signal) => {
-      const search = new URLSearchParams()
-      if (query) search.set('q', query)
-      const params = search.toString()
+      get: (id, signal) => record(`/api/items/${id}`, itemDetailFields, 'автозапчасть', { signal }),
+      getStorefront: (id, signal) => record(`/api/items/${id}?view=storefront`, [...itemFields, 'compatible_cars'], 'автозапчасть', { signal }),
+      list: (query = '', signal, filters = {}) => {
+        const search = new URLSearchParams()
+        if (query) search.set('q', query)
+        for (const [name, value] of Object.entries(filters)) {
+          if (value) search.set(name, value)
+        }
+        const params = search.toString()
         return rows(`/api/items${params ? `?${params}` : ''}`, itemFields, 'автозапчасти', signal)
       },
     },
@@ -137,7 +144,9 @@ export function createApi({ fetchImpl = globalThis.fetch, baseUrl = '' } = {}) {
         'история цен',
         signal,
       ),
+      change: (body) => record('/api/price-history/change', priceFields, 'история цен', { method: 'POST', body }),
     },
+    cars: resource('/api/cars', carFields, 'автомобили'),
   }
 }
 

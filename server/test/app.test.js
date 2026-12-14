@@ -187,8 +187,9 @@ test('provider cascade requires exact confirmation and does not delete before co
   });
 });
 
-test('four resources expose CRUD routes with the documented status codes', async () => {
-  const item = { i_item_ID: 1, i_name_ID: 'Фильтр', i_number: 'A-1' };
+test('five resources expose CRUD routes with the documented status codes', async () => {
+  const item = { i_item_ID: 1, i_name_ID: 'Фильтр', i_number: 'A-1', manufacturer: '', category: '', description: '' };
+  const car = { car_id: 5, brand: 'Toyota', model: 'Corolla', year_from: 2010, year_to: 2020 };
   const provider = { p_user_ID: 2, p_name: 'Поставщик', p_adress: 'Москва', p_phone: '+7' };
   const delivery = {
     d_delivery_ID: 3, d_provider_ID: 2, d_item_ID: 1, d_date: '2025-01-02',
@@ -199,7 +200,8 @@ test('four resources expose CRUD routes with the documented status codes', async
   };
   const pool = emptyPool({
     async execute(sql) {
-      if (/SELECT .*FROM items WHERE i_item_ID = \?/i.test(sql)) return [[item], []];
+      if (/FROM items WHERE i_item_ID = \?/i.test(sql)) return [[item], []];
+      if (/FROM cars WHERE car_id = \?/i.test(sql)) return [[car], []];
       if (/SELECT .*FROM provider WHERE p_user_ID = \?/i.test(sql)) return [[provider], []];
       if (/SELECT d\.d_delivery_ID/i.test(sql)) return [[delivery], []];
       if (/SELECT .*FROM price_history WHERE ph_record = \?/i.test(sql)) return [[history], []];
@@ -208,6 +210,7 @@ test('four resources expose CRUD routes with the documented status codes', async
       if (/DELETE FROM/i.test(sql)) return [{ affectedRows: 1 }, []];
       if (/SELECT p_user_ID FROM provider/i.test(sql)) return [[provider], []];
       if (/SELECT i_item_ID FROM items/i.test(sql)) return [[item], []];
+      if (/SELECT car_id FROM cars/i.test(sql)) return [[car], []];
       if (/^SELECT/i.test(sql)) return [[], []];
       throw new Error('Unexpected SQL');
     },
@@ -238,6 +241,11 @@ test('four resources expose CRUD routes with the documented status codes', async
       ['POST', '/api/items', { i_name_ID: item.i_name_ID, i_number: item.i_number }, 201],
       ['PUT', '/api/items/1', { i_name_ID: item.i_name_ID, i_number: item.i_number }, 200],
       ['DELETE', '/api/items/1', undefined, 204],
+      ['GET', '/api/cars', undefined, 200],
+      ['GET', '/api/cars/5', undefined, 200],
+      ['POST', '/api/cars', { brand: car.brand, model: car.model, year_from: car.year_from, year_to: car.year_to }, 201],
+      ['PUT', '/api/cars/5', { brand: car.brand, model: car.model, year_from: car.year_from, year_to: car.year_to }, 200],
+      ['DELETE', '/api/cars/5', undefined, 204],
       ['GET', '/api/providers', undefined, 200],
       ['GET', '/api/providers/2', undefined, 200],
       ['POST', '/api/providers', { p_name: provider.p_name, p_adress: provider.p_adress, p_phone: provider.p_phone }, 201],
@@ -256,6 +264,9 @@ test('four resources expose CRUD routes with the documented status codes', async
       ['GET', '/api/price-history/4', undefined, 200],
       ['POST', '/api/price-history', {
         ph_item_ID: 1, ph_date: '2025-01-02', ph_old_price: '20.00', ph_new_price: '20.50'
+      }, 201],
+      ['POST', '/api/price-history/change', {
+        ph_item_ID: 1, ph_date: '2025-01-02', ph_new_price: '20.50'
       }, 201],
       ['PUT', '/api/price-history/4', {
         ph_item_ID: 1, ph_date: '2025-01-02', ph_old_price: '20.00', ph_new_price: '20.50'

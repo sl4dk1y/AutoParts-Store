@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
+import { api } from './api.js'
+import { formatDateInput, getLocalDateInput, parseDateInput } from './date-format.js'
 
 const cascadeLabels = {
   deliveries: 'поставок',
   price_history: 'записей истории цен',
+  item_compatibility: 'связей с автомобилями',
+}
+
+function formatPrice(value) {
+  if (value === null || value === undefined || value === '') return '—'
+  return `${Number(value).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₽`
 }
 
 export default function EntityPage({ config, lookups, onMutation }) {
@@ -83,7 +91,13 @@ export default function EntityPage({ config, lookups, onMutation }) {
     setFormLoading(true)
     try {
       const record = await config.get(row[config.idField], controller.signal)
-      if (!controller.signal.aborted) setFormState({ mode: 'edit', record, values: { ...record } })
+      if (!controller.signal.aborted) {
+        const values = { ...record }
+        for (const field of config.fields) {
+          if (field.type === 'date') values[field.name] = formatDateInput(values[field.name])
+        }
+        setFormState({ mode: 'edit', record, values })
+      }
     } catch (error) {
       if (!controller.signal.aborted) setLoadError(error.message)
     } finally {
@@ -92,6 +106,20 @@ export default function EntityPage({ config, lookups, onMutation }) {
         setFormLoading(false)
       }
     }
+  }
+
+  function startPriceChange(item) {
+    if (mutationLockRef.current || formLoading) return
+    setDetails(null)
+    setMessage('')
+    setFormError('')
+    const latest = item.price_history.at(-1)
+    setFormState({
+      mode: 'price-change',
+      item,
+      previousPrice: latest?.ph_new_price ?? null,
+      values: { ph_date: getLocalDateInput(), ph_new_price: '' },
+    })
   }
 
   async function showDetails(row) {
@@ -123,13 +151,26 @@ export default function EntityPage({ config, lookups, onMutation }) {
     setSaving(true)
     setFormError('')
     try {
-      const payload = config.toPayload(currentForm.values)
-      if (currentForm.mode === 'edit') {
-        await config.update(currentForm.record[config.idField], payload)
-        setMessage('Изменения сохранены.')
+      if (currentForm.mode === 'price-change') {
+        await api.priceHistory.change({
+          ph_item_ID: currentForm.item.i_item_ID,
+          ph_date: parseDateInput(currentForm.values.ph_date),
+          ph_new_price: currentForm.values.ph_new_price.trim(),
+        })
+        setMessage('Изменение цены добавлено в историю.')
       } else {
-        await config.create(payload)
-        setMessage('Запись добавлена.')
+        const values = { ...currentForm.values }
+        for (const field of config.fields) {
+          if (field.type === 'date') values[field.name] = parseDateInput(values[field.name])
+        }
+        const payload = config.toPayload(values)
+        if (currentForm.mode === 'edit') {
+          await config.update(currentForm.record[config.idField], payload)
+          setMessage('Изменения сохранены.')
+        } else {
+          await config.create(payload)
+          setMessage('Запись добавлена.')
+        }
       }
       setFormState(null)
       setDetails(null)
@@ -310,7 +351,7 @@ export default function EntityPage({ config, lookups, onMutation }) {
                       ))}
                       <td className="row-actions">
                           <button className="text-button" type="button" onClick={() => showDetails(row)} disabled={loading || saving || deleting || formLoading || Boolean(formState)} aria-label={`Подробнее: ${config.rowName(row, lookups)}`}>Подробнее</button>
-                          <button className="icon-button" type="button" onClick={() => startEdit(row)} disabled={loading || saving || deleting || formLoading || Boolean(formState)} aria-label={`Изменить: ${config.rowName(row, lookups)}`}>Изменить</button>
+                          <button className="icon-button" type="button" onClick={() => startEdit(row)} disabled={loading || saving || deleting || formLoading || Boolean(formState)} aria-label={`${config.editActionLabel || 'Изменить'}: ${config.rowName(row, lookups)}`}>{config.editActionLabel || 'Изменить'}</button>
                           <button className="icon-button danger-text" type="button" onClick={() => requestDelete(row)} disabled={loading || saving || deleting || formLoading || Boolean(formState)} aria-label={`Удалить: ${config.rowName(row, lookups)}`}>Удалить</button>
                       </td>
                     </tr>
@@ -331,7 +372,10 @@ export default function EntityPage({ config, lookups, onMutation }) {
               <p className="eyebrow">Карточка записи</p>
               <h2 id="detail-title">{config.rowName(details, lookups)}</h2>
             </div>
-              <button className="button button-quiet" type="button" onClick={closeDetails}>Закрыть</button>
+              <div className="detail-actions">
+                {config.priceChange && <button className="button button-primary" type="button" onClick={() => startPriceChange(details)}>Изменить цену</button>}
+                <button className="button button-quiet" type="button" onClick={closeDetails}>Закрыть</button>
+              </div>
           </div>
           {config.renderDetails(details, lookups)}
         </section>
@@ -341,20 +385,36 @@ export default function EntityPage({ config, lookups, onMutation }) {
         <section className="editor-panel" aria-labelledby="form-title">
           <div className="detail-heading">
             <div>
-              <p className="eyebrow">{formState.mode === 'edit' ? 'Изменение данных' : 'Новая запись'}</p>
-              <h2 id="form-title">{formState.mode === 'edit' ? 'Изменить запись' : 'Добавить запись'}</h2>
+              <p className="eyebrow">{formState.mode === 'price-change' ? 'Новое изменение цены' : formState.mode === 'edit' ? (config.editFormLabel || 'Изменение данных') : 'Новая запись'}</p>
+              <h2 id="form-title">{formState.mode === 'price-change' ? 'Изменить цену' : formState.mode === 'edit' ? (config.editFormTitle || 'Изменить запись') : (config.createFormTitle || 'Добавить запись')}</h2>
             </div>
               <button className="button button-quiet" type="button" onClick={closeForm} disabled={saving}>Отмена</button>
           </div>
           <form className="record-form" onSubmit={submitForm}>
-            {config.fields.map((field) => (
+            {formState.mode === 'price-change' ? (
+              <>
+                <p className="form-help">
+                  {formState.previousPrice === null
+                    ? 'Истории цен пока нет. Для этой записи предыдущая цена останется пустой.'
+                    : `Текущая зарегистрированная цена: ${formatPrice(formState.previousPrice)}. Она будет сохранена как предыдущая.`}
+                </p>
+                <label className="form-field">
+                  <span>Дата изменения</span>
+              <input name="ph_date" type="text" inputMode="numeric" autoComplete="off" placeholder="ДД.ММ.ГГГГ" pattern="[0-9]{2}[.][0-9]{2}[.][0-9]{4}" title="Введите дату, например 31.01.2025" maxLength={10} value={formState.values.ph_date} required disabled={saving} onChange={(event) => updateField('ph_date', event.target.value)} />
+                </label>
+                <label className="form-field">
+                  <span>Новая цена</span>
+                  <input name="ph_new_price" type="text" inputMode="decimal" autoComplete="off" placeholder="1250.50" pattern="[0-9]{1,8}(\.[0-9]{1,2})?" title="Введите сумму до 99 999 999.99 с точкой перед копейками." maxLength={11} value={formState.values.ph_new_price} required disabled={saving} onChange={(event) => updateField('ph_new_price', event.target.value)} />
+                </label>
+              </>
+            ) : config.fields.map((field) => (
               <label className="form-field" key={field.name}>
                 <span>{field.label}</span>
                 {field.type === 'select' ? (
                   <select
                     name={field.name}
                     value={formState.values[field.name] ?? ''}
-                    required
+                    required={field.required !== false}
                       disabled={saving}
                     onChange={(event) => updateField(field.name, event.target.value)}
                   >
@@ -363,21 +423,47 @@ export default function EntityPage({ config, lookups, onMutation }) {
                       <option key={option.value} value={option.value}>{option.label}</option>
                     ))}
                   </select>
+                ) : field.type === 'multiselect' ? (
+                  <>
+                    <select
+                      name={field.name}
+                      multiple
+                      size={Math.min(Math.max(fieldOptions(field).length, 2), 5)}
+                      value={(formState.values[field.name] || []).map(String)}
+                      disabled={saving || fieldOptions(field).length === 0}
+                      onChange={(event) => updateField(field.name, Array.from(event.target.selectedOptions, (option) => option.value))}
+                    >
+                      {fieldOptions(field).map((option) => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
+                    </select>
+                    <small>{fieldOptions(field).length ? 'Можно выбрать несколько вариантов.' : 'Сначала добавьте автомобили в разделе «Автомобили».'}</small>
+                  </>
+                ) : field.type === 'textarea' ? (
+                  <textarea
+                    name={field.name}
+                    value={formState.values[field.name] ?? ''}
+                    maxLength={field.maxLength}
+                    disabled={saving}
+                    autoComplete="off"
+                    onChange={(event) => updateField(field.name, event.target.value)}
+                  />
                 ) : (
                   <input
                     name={field.name}
-                    type={field.type || 'text'}
+                    type={field.type === 'date' ? 'text' : field.type || 'text'}
                     value={formState.values[field.name] ?? ''}
-                    required
+                    required={field.required !== false}
                     disabled={saving}
-                    maxLength={field.maxLength}
-                    pattern={field.pattern}
-                    title={field.title}
+                    maxLength={field.type === 'date' ? 10 : field.maxLength}
+                    pattern={field.type === 'date' ? '[0-9]{2}[.][0-9]{2}[.][0-9]{4}' : field.pattern}
+                    title={field.type === 'date' ? 'Введите дату, например 31.01.2025' : field.title}
                     min={field.min}
+                    max={field.max}
                     step={field.step}
-                    inputMode={field.inputMode}
+                    inputMode={field.type === 'date' ? 'numeric' : field.inputMode}
                     autoComplete={field.autoComplete || 'off'}
-                    placeholder={field.placeholder || ''}
+                    placeholder={field.type === 'date' ? 'ДД.ММ.ГГГГ' : field.placeholder || ''}
                     onChange={(event) => updateField(field.name, event.target.value)}
                   />
                 )}
@@ -386,7 +472,7 @@ export default function EntityPage({ config, lookups, onMutation }) {
             {formError && <p className="notice notice-error form-error" role="alert">{formError}</p>}
             <div className="form-actions">
               <button className="button button-primary" type="submit" disabled={saving}>
-                {saving ? 'Сохраняем…' : formState.mode === 'edit' ? 'Сохранить' : 'Добавить запись'}
+                {saving ? 'Сохраняем…' : formState.mode === 'price-change' ? 'Сохранить цену' : formState.mode === 'edit' ? 'Сохранить' : (config.createActionLabel || 'Добавить запись')}
               </button>
                 <button className="button button-secondary" type="button" onClick={closeForm} disabled={saving}>Отмена</button>
             </div>
