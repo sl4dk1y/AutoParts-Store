@@ -1,6 +1,13 @@
 const { HttpError } = require('./validation');
 
 const PUBLIC_ERROR_STATUS = new Map([
+  ['UNAUTHORIZED', 401],
+  ['FORBIDDEN', 403],
+  ['CSRF_REJECTED', 403],
+  ['INVALID_CREDENTIALS', 401],
+  ['USERNAME_TAKEN', 409],
+  ['TOO_MANY_REQUESTS', 429],
+  ['SERVICE_BUSY', 503],
   ['VALIDATION_ERROR', 400],
   ['INVALID_JSON', 400],
   ['NOT_FOUND', 404],

@@ -44,7 +44,7 @@ function Navigation({ section, onNavigate, mobile = false }) {
   )
 }
 
-export default function AppShell({ section, onNavigate, onOpenStorefront, serverOnline, isTest, children }) {
+export default function AppShell({ section, onNavigate, onOpenStorefront, onLogout, user, serverOnline, isTest, children }) {
   return (
     <>
       <a className="skip-link" href="#main-content">К основному содержимому</a>
@@ -65,6 +65,8 @@ export default function AppShell({ section, onNavigate, onOpenStorefront, server
             <span className="mobile-brand">Детали</span>
             <div className="topbar-status">
               <button className="storefront-switch" type="button" onClick={onOpenStorefront}>Витрина магазина</button>
+              {user && <span>{user.name}</span>}
+              <button className="storefront-switch" type="button" onClick={onLogout}>Выйти</button>
               {isTest && <span className="environment-badge">Тестовый сервер</span>}
               <span className={`status-label${serverOnline ? ' status-online' : ' status-offline'}`}>
                 <span className={`connection-dot${serverOnline ? ' is-online' : ''}`} aria-hidden="true" />

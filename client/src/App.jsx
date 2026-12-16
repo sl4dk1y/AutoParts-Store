@@ -1,3 +1,4 @@
+import AuthPage from './AuthPage.jsx'
 import { useEffect, useState } from 'react'
 import AppShell from './AppShell.jsx'
 import EntityPage from './EntityPage.jsx'
@@ -296,26 +297,58 @@ const navItems = [
   { id: 'prices', label: 'История цен', note: 'изменения стоимости' },
 ]
 
+function currentMode() {
+  const view = new URLSearchParams(window.location.search).get('view')
+  return ['management', 'login', 'register', 'account'].includes(view) ? view : 'storefront'
+}
+
 export default function App() {
   const [section, setSection] = useState('home')
-  const [mode, setMode] = useState(() => new URLSearchParams(window.location.search).get('view') === 'management' ? 'management' : 'storefront')
+  const [mode, setMode] = useState(currentMode)
   const [overview, setOverview] = useState({ items: [], cars: [], providers: [], deliveries: [], prices: [] })
   const [health, setHealth] = useState('loading')
   const [overviewError, setOverviewError] = useState('')
   const [revision, setRevision] = useState(0)
+  const [user, setUser] = useState(null)
+  const [authLoading, setAuthLoading] = useState(true)
+  const [authError, setAuthError] = useState('')
   const isTest = import.meta.env.MODE === 'test'
 
   useEffect(() => {
     function syncMode() {
-      setMode(new URLSearchParams(window.location.search).get('view') === 'management' ? 'management' : 'storefront')
+      setMode(currentMode())
     }
     window.addEventListener('popstate', syncMode)
     return () => window.removeEventListener('popstate', syncMode)
   }, [])
 
+  useEffect(() => {
+    const controller = new AbortController()
+    api.auth.me(controller.signal)
+      .then(setUser)
+      .catch(() => {})
+      .finally(() => { if (!controller.signal.aborted) setAuthLoading(false) })
+    return () => controller.abort()
+  }, [])
+
+  async function logout() {
+    try {
+      await api.auth.logout()
+      setUser(null)
+      setAuthError('')
+      navigateMode('storefront')
+    } catch (error) { setAuthError(error.message) }
+  }
+
+  function signedIn(current) {
+    setUser(current)
+    setAuthError('')
+    navigateMode('account')
+  }
+
   function navigateMode(nextMode) {
     const params = new URLSearchParams(window.location.search)
-    if (nextMode === 'management') params.set('view', 'management')
+    if (nextMode !== 'storefront') params.set('view', nextMode)
     else params.delete('view')
     const search = params.toString()
     window.history.pushState({}, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`)
@@ -323,7 +356,7 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (mode !== 'management') return undefined
+    if (mode !== 'management' || user?.role !== 'admin') return undefined
     const controller = new AbortController()
     async function loadOverview() {
       setOverviewError('')
@@ -349,7 +382,7 @@ export default function App() {
     }
     loadOverview()
     return () => controller.abort()
-  }, [revision, mode])
+  }, [revision, mode, user])
 
   const lookups = {
     items: overview.items,
@@ -358,8 +391,25 @@ export default function App() {
     deliveries: overview.deliveries,
   }
 
+  if (authLoading && mode !== 'storefront') return <p role="status">Проверяем сессию…</p>
+
   if (mode === 'storefront') {
-    return <Storefront onOpenManagement={() => navigateMode('management')} isTest={isTest} />
+    return <Storefront user={user} onNavigate={navigateMode} onLogout={logout} authError={authError} isTest={isTest} />
+  }
+
+  if (mode === 'management' && user?.role !== 'admin') {
+    if (!user) return <AuthPage key="login" page="login" onNavigate={navigateMode} onLogin={signedIn} />
+    return <main className="auth-page"><section className="auth-panel"><h1>Доступ запрещён</h1>
+      <p>Панель доступна только администраторам.</p>
+      <button type="button" onClick={() => navigateMode('storefront')}>В каталог</button>
+    </section></main>
+  }
+
+  if (['login', 'register', 'account'].includes(mode)) {
+    const page = mode === 'account' && !user ? 'login' : mode
+    return <><AuthPage key={page} page={page} user={user} onNavigate={navigateMode}
+      onLogin={signedIn} onLogout={logout} />
+      {authError && <p role="alert">{authError}</p>}</>
   }
 
   return (
@@ -367,6 +417,8 @@ export default function App() {
       section={section}
       onNavigate={setSection}
       onOpenStorefront={() => navigateMode('storefront')}
+      onLogout={logout}
+      user={user}
       serverOnline={health === 'online'}
       isTest={isTest}
     >

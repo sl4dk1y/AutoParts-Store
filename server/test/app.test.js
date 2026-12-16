@@ -1,6 +1,12 @@
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const test = require('node:test');
+const { hashPassword } = require('../lib/auth');
+let testCookie = '';
+const fetch = (url, options = {}) => globalThis.fetch(url, {
+  ...options,
+  headers: { ...options.headers, 'X-Requested-With': 'XMLHttpRequest', ...(testCookie ? { Cookie: testCookie } : {}) }
+});
 
 let createApp;
 try {
@@ -15,13 +21,25 @@ function method(name) {
 }
 
 async function withServer(pool, run) {
-  const app = method('createApp')({ pool });
+  const password_hash = await hashPassword('test-password-123');
+  const wrappedPool = Object.create(pool);
+  wrappedPool.execute = async (sql, values) => /FROM users WHERE username/i.test(sql)
+    ? [[{ user_id: 1, username: 'test_admin', name: 'Тест', role: 'admin', password_hash }], []]
+    : pool.execute(sql, values);
+  const app = method('createApp')({ pool: wrappedPool });
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   try {
-    await run(`http://127.0.0.1:${address.port}`);
+    const base = 'http://127.0.0.1:' + address.port;
+    const login = await fetch(base + '/api/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'test_admin', password: 'test-password-123' })
+    });
+    testCookie = login.headers.get('set-cookie').split(';')[0];
+    await run(base);
   } finally {
+    testCookie = '';
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 }
