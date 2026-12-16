@@ -4,6 +4,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { after, before, test } = require('node:test');
 const { createPool } = require('../db');
+const { hashPassword } = require('../lib/auth');
 
 const TEST_DATABASE = 'details_store_test';
 const API_URL = 'http://127.0.0.1:4001';
@@ -31,6 +32,8 @@ let mainSnapshotBefore;
 let testSnapshotBefore;
 let testCountsBefore;
 let testDatabaseVerified = false;
+let adminId;
+let adminCookie = '';
 
 async function assertTestDatabase() {
   const [[row]] = await pool.query('SELECT DATABASE() AS selectedDatabase');
@@ -88,7 +91,7 @@ function commonSchema(snapshot, baselineColumns) {
     defaultCharacterSet: snapshot.encoding.DEFAULT_CHARACTER_SET_NAME,
     tables: snapshot.tables.filter((table) => originalNames.includes(table.TABLE_NAME))
       .map(({ TABLE_NAME, ENGINE }) => ({ TABLE_NAME, ENGINE })),
-    columns: snapshot.columns.filter((column) => mainColumns.has(`${column.TABLE_NAME}.${column.COLUMN_NAME}`))
+    columns: snapshot.columns.filter((column) => originalNames.includes(column.TABLE_NAME) && mainColumns.has(`${column.TABLE_NAME}.${column.COLUMN_NAME}`))
       .map(({ TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA }) => ({
         TABLE_NAME, COLUMN_NAME, COLUMN_TYPE,
         IS_NULLABLE: TABLE_NAME === 'price_history' && COLUMN_NAME === 'ph_old_price' ? 'YES' : IS_NULLABLE,
@@ -175,10 +178,12 @@ async function request(method, route, body) {
   if (WRITE_METHODS.has(method)) await assertTestDatabase();
   const response = await fetch(`${API_URL}${route}`, {
     method,
-    ...(body === undefined ? {} : {
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    })
+    headers: {
+      'X-Requested-With': 'XMLHttpRequest',
+      ...(adminCookie ? { Cookie: adminCookie } : {}),
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' })
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) })
   });
   const text = await response.text();
   let responseBody = null;
@@ -300,7 +305,21 @@ before(async (context) => {
   testSnapshotBefore = await readDatabaseSnapshot(TEST_DATABASE);
   mainSnapshotBefore = await readDatabaseSnapshot('details_store', MAIN_TABLES);
 
+  await assertTestDatabase();
+  const username = 'test_' + randomUUID().replaceAll('-', '');
+  const password = 'test-' + randomUUID();
+  const [admin] = await pool.execute(
+    'INSERT INTO users (username, name, password_hash, role) VALUES (?, ?, ?, ?)',
+    [username, 'Тест', await hashPassword(password), 'admin']
+  );
+  adminId = admin.insertId;
   await startTestServer();
+  const login = await fetch(API_URL + '/api/auth/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+    body: JSON.stringify({ username, password })
+  });
+  assert.equal(login.status, 200);
+  adminCookie = login.headers.get('set-cookie').split(';')[0];
   const health = await request('GET', '/api/health');
   assert.equal(health.status, 200);
   assert.deepEqual(health.body, { status: 'ok', database: 'available' });
@@ -310,6 +329,10 @@ after(async () => {
   try {
     if (testDatabaseVerified && TABLE_NAMES.some((name) => created[name].size > 0)) {
       await cleanupCreatedRecords();
+    }
+    if (adminId) {
+      await assertTestDatabase();
+      await pool.execute('DELETE FROM users WHERE user_id = ?', [adminId]);
     }
     if (mainSnapshotBefore) {
       assert.equal(await readDatabaseSnapshot('details_store', MAIN_TABLES), mainSnapshotBefore, 'Содержимое основной базы не изменилось.');
@@ -626,4 +649,54 @@ test('требует подтверждение перед каскадом и �
   assert.equal((await request('GET', `/api/deliveries/${providerDelivery.d_delivery_ID}`)).status, 200);
   assert.equal((await request('DELETE', `/api/providers/${cascadeProvider.p_user_ID}?confirmCascade=true`)).status, 204);
   assert.equal((await request('GET', `/api/deliveries/${providerDelivery.d_delivery_ID}`)).status, 404);
+});
+
+test('регистрация и права пользователя на тестовой базе', async () => {
+  const username = 'test_' + randomUUID().replaceAll('-', '').slice(0, 24);
+  const password = 'test-' + randomUUID();
+  let userId;
+  async function post(route, body, cookie) {
+    await assertTestDatabase();
+    return fetch(API_URL + route, {
+      method: 'POST',
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/json',
+        ...(cookie ? { Cookie: cookie } : {})
+      },
+      ...(body ? { body: JSON.stringify(body) } : {})
+    });
+  }
+  try {
+    const registration = { username, name: 'Тест', password };
+    const createdUser = await post('/api/auth/register', registration);
+    assert.equal(createdUser.status, 201);
+    const user = await createdUser.json();
+    userId = user.user_id;
+    assert.equal(user.role, 'client');
+    assert.equal(user.password_hash, undefined);
+    const cookie = createdUser.headers.get('set-cookie').split(';')[0];
+    assert.equal((await post('/api/auth/register', registration)).status, 409);
+    assert.equal((await post('/api/auth/login', { username, password: 'wrong-password' })).status, 401);
+    const login = await post('/api/auth/login', { username, password });
+    assert.equal(login.status, 200);
+    const loginCookie = login.headers.get('set-cookie').split(';')[0];
+    const get = (route, value) => fetch(API_URL + route, { headers: { Cookie: value } });
+    assert.equal((await get('/api/auth/me', loginCookie)).status, 200);
+    assert.equal((await get('/api/providers', loginCookie)).status, 403);
+    assert.equal((await get('/api/items/1', loginCookie)).status, 403);
+    assert.equal((await post('/api/items', {}, cookie)).status, 403);
+    assert.equal((await post('/api/auth/logout', undefined, loginCookie)).status, 204);
+    assert.equal((await get('/api/auth/me', loginCookie)).status, 401);
+    const card = await fetch(API_URL + '/api/items/1?view=storefront');
+    if (card.status === 200) {
+      const item = await card.json();
+      assert.equal(item.deliveries, undefined);
+      assert.equal(item.price_history, undefined);
+    }
+  } finally {
+    if (userId) {
+      await assertTestDatabase();
+      await pool.execute('DELETE FROM users WHERE user_id = ?', [userId]);
+    }
+  }
 });

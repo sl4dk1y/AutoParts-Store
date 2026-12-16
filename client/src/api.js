@@ -52,7 +52,11 @@ export function createApi({ fetchImpl = globalThis.fetch, baseUrl = '' } = {}) {
     try {
       response = await fetchImpl(`${baseUrl}${path}`, {
         method: options.method || 'GET',
-        headers: options.body === undefined ? undefined : { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers: {
+          ...(['POST', 'PUT', 'DELETE'].includes(options.method) ? { 'X-Requested-With': 'XMLHttpRequest' } : {}),
+          ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
         signal: options.signal,
       })
@@ -118,7 +122,14 @@ export function createApi({ fetchImpl = globalThis.fetch, baseUrl = '' } = {}) {
     }
   }
 
+  const userFields = ['user_id', 'username', 'name', 'role']
   return {
+    auth: {
+      me: (signal) => record('/api/auth/me', userFields, 'пользователь', { signal }),
+      login: (body) => record('/api/auth/login', userFields, 'пользователь', { method: 'POST', body }),
+      register: (body) => record('/api/auth/register', userFields, 'пользователь', { method: 'POST', body }),
+      logout: () => request('/api/auth/logout', { method: 'POST' }),
+    },
     health: (signal) => record('/api/health', ['status', 'database'], 'состояние сервера', { signal }),
     items: {
       ...resource('/api/items', itemFields, 'автозапчасти'),

@@ -8,9 +8,10 @@
     "start": "node --env-file=.env index.js",
     "start:test": "env -u DB_HOST -u DB_PORT -u DB_USER -u DB_PASSWORD APP_MODE=test PORT=4001 DB_HOST=127.0.0.1 DB_PORT=3306 DB_NAME=details_store_test node --env-file=.env index.js",
     "dev": "node --watch --env-file=.env index.js",
-    "test": "node --test test/app.test.js test/db.test.js test/runtime.test.js test/validation.test.js",
+    "test": "node --test test/app.test.js test/auth.test.js test/db.test.js test/runtime.test.js test/validation.test.js",
     "test:integration": "env -u DB_HOST -u DB_PORT -u DB_USER -u DB_PASSWORD DB_NAME=details_store_test node --env-file=.env --test test/integration.test.js",
-    "snapshot:main": "node --env-file=.env scripts/snapshot-main-db.js"
+    "snapshot:main": "node --env-file=.env scripts/snapshot-main-db.js",
+    "admin:create": "node --env-file=.env scripts/create-admin.js"
   },
   "dependencies": {
     "cors": "^2.8.6",

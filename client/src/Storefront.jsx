@@ -64,7 +64,7 @@ function ProductCard({ item, query, onSelect }) {
   )
 }
 
-export default function Storefront({ onOpenManagement, isTest = false }) {
+export default function Storefront({ user, onNavigate, onLogout, authError, isTest = false }) {
   const initialLocation = readLocation()
   const [query, setQuery] = useState(initialLocation.query)
   const [searchText, setSearchText] = useState(initialLocation.query)
@@ -209,11 +209,19 @@ export default function Storefront({ onOpenManagement, isTest = false }) {
             <nav className="store-nav" aria-label="Навигация по витрине">
               <a href="#catalog">Каталог</a>
               {isTest && <span className="store-environment-badge">Тестовый сервер</span>}
-              <button type="button" className="store-management-link" onClick={onOpenManagement}>Управление</button>
+              {user ? <>
+                <button type="button" className="store-management-link" onClick={() => onNavigate('account')}>{user.name}</button>
+                {user.role === 'admin' && <button type="button" className="store-management-link" onClick={() => onNavigate('management')}>Управление</button>}
+                <button type="button" className="store-management-link" onClick={onLogout}>Выйти</button>
+              </> : <>
+                <button type="button" className="store-management-link" onClick={() => onNavigate('login')}>Войти</button>
+                <button type="button" className="store-management-link" onClick={() => onNavigate('register')}>Регистрация</button>
+              </>}
             </nav>
           </div>
         </header>
 
+      {authError && <p role="alert">{authError}</p>}
       <main id="main-content" className="store-main" tabIndex="-1">
         <form className="store-search" onSubmit={submitSearch} role="search">
             <label className="visually-hidden" htmlFor="store-search-input">Поиск по названию или артикулу</label>

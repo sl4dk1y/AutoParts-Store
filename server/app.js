@@ -1,5 +1,7 @@
 const express = require('express');
 const cors = require('cors');
+const createAuthRouter = require('./routes/auth');
+const { createAuth, requireAdmin, csrf } = require('./lib/auth');
 const createItemsRouter = require('./routes/items');
 const createProvidersRouter = require('./routes/providers');
 const createDeliveriesRouter = require('./routes/deliveries');
@@ -13,10 +15,15 @@ function createApp({ pool, clientOrigin = 'http://localhost:3001' }) {
   app.disable('x-powered-by');
   app.use(cors({
     origin: (origin, callback) => callback(null, !origin || origin === clientOrigin),
+    credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE'],
-    allowedHeaders: ['Content-Type']
+    allowedHeaders: ['Content-Type', 'X-Requested-With']
   }));
+  app.use(csrf(clientOrigin));
   app.use(express.json({ limit: '100kb' }));
+  const auth = createAuth();
+  app.use(auth.identify);
+  app.use('/api/auth', createAuthRouter(pool, auth));
 
   app.get('/api/health', asyncRoute(async (req, res) => {
     try {
@@ -27,11 +34,16 @@ function createApp({ pool, clientOrigin = 'http://localhost:3001' }) {
     }
   }));
 
-  app.use('/api/items', createItemsRouter(pool));
-  app.use('/api/providers', createProvidersRouter(pool));
-  app.use('/api/deliveries', createDeliveriesRouter(pool));
-  app.use('/api/price-history', createPriceHistoryRouter(pool));
-  app.use('/api/cars', createCarsRouter(pool));
+  // Только безопасные представления каталога доступны без входа.
+  app.use('/api/items', (req, res, next) => {
+    const publicList = req.method === 'GET' && req.path === '/';
+    const publicCard = req.method === 'GET' && /^\/[^/]+\/?$/.test(req.path) && req.query.view === 'storefront';
+    return publicList || publicCard ? next() : requireAdmin(req, res, next);
+  }, createItemsRouter(pool));
+  app.use('/api/providers', requireAdmin, createProvidersRouter(pool));
+  app.use('/api/deliveries', requireAdmin, createDeliveriesRouter(pool));
+  app.use('/api/price-history', requireAdmin, createPriceHistoryRouter(pool));
+  app.use('/api/cars', (req, res, next) => req.method === 'GET' ? next() : requireAdmin(req, res, next), createCarsRouter(pool));
 
   app.use('/api', (req, res) => sendError(res, new HttpError(404, 'NOT_FOUND', 'Маршрут не найден.')));
   app.use(handleError);
